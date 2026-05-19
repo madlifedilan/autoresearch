@@ -1,2 +1,5 @@
 commit	val_bpb	memory_gb	status	description
 050449e	2.149370	1.8	keep	baseline (depth=8 d=512, BS=4, total_batch=2^19, 26 steps)
+fc0c356	1.839480	1.8	keep	TOTAL_BATCH_SIZE 2^19->2^17 (69 steps)
+2480823	2.946654	1.8	discard	TOTAL_BATCH_SIZE 2^16 diverged
+b10eda7	2.827677	1.5	discard	DEPTH 8->6 diverged
