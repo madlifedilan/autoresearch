@@ -1,1 +1,2 @@
 commit	val_bpb	memory_gb	status	description
+050449e	2.149370	1.8	keep	baseline (depth=8 d=512, BS=4, total_batch=2^19, 26 steps)
