@@ -190,7 +190,7 @@ def _resolve_tiny_parquet_for_read(dataset_name=None):
 # ---------------------------------------------------------------------------
 
 
-def _download_tinystories_file(dataset_name):
+def _download_tinystories_file(dataset_name, max_attempts=10):
     config = DATASET_CONFIGS[dataset_name]
     data_dir = _data_dir(dataset_name)
     os.makedirs(data_dir, exist_ok=True)
@@ -203,15 +203,70 @@ def _download_tinystories_file(dataset_name):
         return
 
     url = config["url"]
-    print(f"Data: downloading {filename}...")
-    response = requests.get(url, stream=True, timeout=60)
-    response.raise_for_status()
     temp_path = filepath + ".tmp"
-    with open(temp_path, "wb") as f:
-        for chunk in response.iter_content(chunk_size=1024 * 1024):
-            if chunk:
-                f.write(chunk)
-    os.rename(temp_path, filepath)
+    chunk_size = 1024 * 1024
+
+    total_size = None
+    head = requests.head(url, allow_redirects=True, timeout=60)
+    if head.ok:
+        length = head.headers.get("Content-Length")
+        if length is not None:
+            try:
+                total_size = int(length)
+            except ValueError:
+                total_size = None
+
+    attempt = 0
+    while True:
+        attempt += 1
+        resume_from = os.path.getsize(temp_path) if os.path.exists(temp_path) else 0
+        if total_size is not None and resume_from >= total_size:
+            break
+
+        headers = {}
+        mode = "wb"
+        if resume_from > 0:
+            headers["Range"] = f"bytes={resume_from}-"
+            mode = "ab"
+            print(
+                f"Data: resuming {filename} from {resume_from / (1024*1024):.1f} MiB"
+                f" (attempt {attempt})..."
+            )
+        else:
+            print(f"Data: downloading {filename} (attempt {attempt})...")
+
+        try:
+            response = requests.get(url, stream=True, timeout=60, headers=headers)
+            response.raise_for_status()
+            if resume_from > 0 and response.status_code == 200:
+                # Server ignored Range — restart from scratch
+                resume_from = 0
+                mode = "wb"
+            with open(temp_path, mode) as f:
+                for chunk in response.iter_content(chunk_size=chunk_size):
+                    if chunk:
+                        f.write(chunk)
+        except (requests.exceptions.ChunkedEncodingError,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout) as e:
+            if attempt >= max_attempts:
+                raise
+            backoff = min(2 ** attempt, 30)
+            print(f"Data: download interrupted ({e}); retrying in {backoff}s...")
+            time.sleep(backoff)
+            continue
+
+        downloaded = os.path.getsize(temp_path)
+        if total_size is None or downloaded >= total_size:
+            break
+        if attempt >= max_attempts:
+            raise RuntimeError(
+                f"Download truncated: got {downloaded} of {total_size} bytes"
+                f" after {attempt} attempts"
+            )
+        print(f"Data: short read ({downloaded}/{total_size}); retrying...")
+
+    os.replace(temp_path, filepath)
     print(f"Data: downloaded {filename} to {filepath}")
 
 
